@@ -1,0 +1,47 @@
+"""Optional AI layer: a personalised career-coach narrative.
+
+If ANTHROPIC_API_KEY is not set (or the call fails), we fall back to a
+template-based summary so the app always works offline.
+"""
+
+from __future__ import annotations
+
+import os
+
+from careers import CareerMatch
+
+
+def _fallback(name: str, match: CareerMatch) -> str:
+    gaps = ", ".join(match.missing_core[:3]) or "no major core gaps"
+    return (
+        f"{name + ', you' if name else 'You'} already match {match.score}% of the {match.title} profile. "
+        f"Focus first on: {gaps}. Build one small portfolio project per skill "
+        f"and publish it on GitHub to prove your progress."
+    )
+
+
+def coach_summary(name: str, skills: list[str], match: CareerMatch) -> tuple[str, str]:
+    """Return (text, source) where source is 'ai' or 'rules'."""
+    api_key = os.getenv("ANTHROPIC_API_KEY")
+    if not api_key:
+        return _fallback(name, match), "rules"
+
+    try:
+        import anthropic  # imported lazily so the app runs without the package
+
+        client = anthropic.Anthropic(api_key=api_key)
+        prompt = (
+            "You are a concise, encouraging career coach for students in India. "
+            f"Student name: {name or 'Student'}. Current skills: {', '.join(skills)}. "
+            f"Target role: {match.title} (match {match.score}%). "
+            f"Missing core skills: {', '.join(match.missing_core) or 'none'}. "
+            "In under 90 words, give a motivating, practical next-steps summary."
+        )
+        message = client.messages.create(
+            model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5"),
+            max_tokens=300,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        return message.content[0].text.strip(), "ai"
+    except Exception:  # network, auth, quota - never break the user flow
+        return _fallback(name, match), "rules"
