@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import os
+
+from dotenv import load_dotenv
+from flask import Flask, jsonify, render_template, request
+
+load_dotenv()
+
+from ai import coach_summary  # noqa: E402  (after load_dotenv)
+from careers import CAREERS, build_roadmap, normalize_skills, recommend, score_career  # noqa: E402
+
+app = Flask(__name__)
+
+
+@app.get("/")
+def index():
+    return render_template("index.html", careers=list(CAREERS))
+
+
+@app.post("/api/analyze")
+def analyze():
+    payload = request.get_json(silent=True) or {}
+    skills = normalize_skills(payload.get("skills", ""))
+    if not skills:
+        return jsonify(error="Please enter at least one skill."), 400
+
+    name = str(payload.get("name", "")).strip()[:60]
+    hours = max(1, min(int(payload.get("hours", 8) or 8), 60))
+    target = payload.get("target")
+
+    matches = recommend(skills, top_n=3)
+    chosen = score_career(target, skills) if target in CAREERS else matches[0]
+
+    summary, source = coach_summary(name, skills, chosen)
+    return jsonify(
+        skills=skills,
+        recommendations=[m.__dict__ for m in matches],
+        target=chosen.__dict__,
+        roadmap=build_roadmap(chosen, hours),
+        coach={"text": summary, "source": source},
+    )
+
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok")
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", 5000)), debug=False)
