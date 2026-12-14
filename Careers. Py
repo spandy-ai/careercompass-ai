@@ -1,0 +1,190 @@
+"""Career knowledge base and the skill-gap matching engine.
+
+The engine is fully offline and deterministic, so the app works without any
+API key. An optional LLM layer (see ai.py) can add a personalised narrative.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+# Each career: core skills are weighted higher than nice-to-have skills.
+CAREERS: dict[str, dict] = {
+    "Data Scientist": {
+        "summary": "Turns data into insights and predictive models.",
+        "core": ["python", "statistics", "machine learning", "sql", "pandas"],
+        "extra": ["data visualization", "deep learning", "scikit-learn", "communication"],
+        "avg_salary_inr_lpa": "8-25",
+        "demand": "High",
+    },
+    "AI / ML Engineer": {
+        "summary": "Builds and deploys machine learning systems in production.",
+        "core": ["python", "machine learning", "deep learning", "pytorch", "mlops"],
+        "extra": ["docker", "sql", "cloud", "git", "nlp"],
+        "avg_salary_inr_lpa": "10-35",
+        "demand": "Very High",
+    },
+    "Full-Stack Developer": {
+        "summary": "Builds complete web applications, front end to back end.",
+        "core": ["html", "css", "javascript", "react", "node.js", "sql"],
+        "extra": ["git", "rest api", "docker", "typescript"],
+        "avg_salary_inr_lpa": "5-22",
+        "demand": "High",
+    },
+    "Data Analyst": {
+        "summary": "Explores data and builds dashboards to support decisions.",
+        "core": ["excel", "sql", "data visualization", "statistics", "python"],
+        "extra": ["power bi", "tableau", "communication", "pandas"],
+        "avg_salary_inr_lpa": "4-14",
+        "demand": "High",
+    },
+    "Cloud / DevOps Engineer": {
+        "summary": "Automates infrastructure, CI/CD and reliable deployments.",
+        "core": ["linux", "docker", "kubernetes", "cloud", "ci/cd", "git"],
+        "extra": ["terraform", "python", "networking", "monitoring"],
+        "avg_salary_inr_lpa": "6-28",
+        "demand": "High",
+    },
+    "Cybersecurity Analyst": {
+        "summary": "Protects systems and data from threats and vulnerabilities.",
+        "core": ["networking", "linux", "security", "cryptography", "python"],
+        "extra": ["penetration testing", "siem", "cloud", "risk assessment"],
+        "avg_salary_inr_lpa": "5-24",
+        "demand": "High",
+    },
+    "UI/UX Designer": {
+        "summary": "Designs intuitive, accessible digital experiences.",
+        "core": ["figma", "user research", "wireframing", "prototyping", "design thinking"],
+        "extra": ["html", "css", "accessibility", "communication"],
+        "avg_salary_inr_lpa": "4-18",
+        "demand": "Medium",
+    },
+    "Product Manager": {
+        "summary": "Owns the product vision, roadmap and cross-team delivery.",
+        "core": ["product strategy", "communication", "roadmapping", "user research", "analytics"],
+        "extra": ["sql", "agile", "stakeholder management", "ux"],
+        "avg_salary_inr_lpa": "10-40",
+        "demand": "Medium",
+    },
+}
+
+# Learning resources per skill (free / widely available platforms).
+RESOURCES: dict[str, str] = {
+    "python": "Python for Everybody (Coursera / freeCodeCamp)",
+    "sql": "SQLBolt + Mode SQL Tutorial",
+    "statistics": "Khan Academy Statistics & Probability",
+    "machine learning": "Andrew Ng's Machine Learning Specialization",
+    "deep learning": "fast.ai Practical Deep Learning",
+    "pandas": "Kaggle Learn: Pandas",
+    "pytorch": "PyTorch official tutorials",
+    "mlops": "Made With ML (MLOps course)",
+    "docker": "Docker Getting Started guide",
+    "kubernetes": "Kubernetes Basics (kubernetes.io)",
+    "react": "react.dev Learn",
+    "javascript": "javascript.info",
+    "html": "MDN Web Docs: HTML",
+    "css": "MDN Web Docs: CSS",
+    "node.js": "Node.js official guides",
+    "git": "Pro Git book (free)",
+    "linux": "Linux Journey",
+    "cloud": "AWS Cloud Practitioner Essentials",
+    "ci/cd": "GitHub Actions documentation",
+    "excel": "Microsoft Excel training (free)",
+    "data visualization": "Kaggle Learn: Data Visualization",
+    "figma": "Figma Learn",
+    "networking": "Cisco Networking Basics",
+    "security": "TryHackMe: Pre-Security path",
+    "cryptography": "Cryptography I (Coursera, Stanford)",
+}
+
+ALIASES = {
+    "ml": "machine learning",
+    "dl": "deep learning",
+    "js": "javascript",
+    "nodejs": "node.js",
+    "node": "node.js",
+    "reactjs": "react",
+    "k8s": "kubernetes",
+    "aws": "cloud",
+    "azure": "cloud",
+    "gcp": "cloud",
+    "cicd": "ci/cd",
+    "sklearn": "scikit-learn",
+    "powerbi": "power bi",
+    "ux": "user research",
+    "tf": "terraform",
+}
+
+CORE_WEIGHT = 3
+EXTRA_WEIGHT = 1
+
+
+def normalize_skills(raw: str) -> list[str]:
+    """Split a free-text skills string into clean, de-duplicated skill names."""
+    parts = re.split(r"[,;\n|]+", raw.lower())
+    seen: list[str] = []
+    for part in parts:
+        skill = ALIASES.get(part.strip(), part.strip())
+        if skill and skill not in seen:
+            seen.append(skill)
+    return seen
+
+
+@dataclass
+class CareerMatch:
+    title: str
+    score: int
+    summary: str
+    demand: str
+    salary: str
+    matched: list[str] = field(default_factory=list)
+    missing_core: list[str] = field(default_factory=list)
+    missing_extra: list[str] = field(default_factory=list)
+
+
+def score_career(title: str, skills: list[str]) -> CareerMatch:
+    data = CAREERS[title]
+    have = set(skills)
+    core, extra = data["core"], data["extra"]
+
+    earned = sum(CORE_WEIGHT for s in core if s in have) + sum(
+        EXTRA_WEIGHT for s in extra if s in have
+    )
+    possible = CORE_WEIGHT * len(core) + EXTRA_WEIGHT * len(extra)
+    return CareerMatch(
+        title=title,
+        score=round(100 * earned / possible),
+        summary=data["summary"],
+        demand=data["demand"],
+        salary=data["avg_salary_inr_lpa"],
+        matched=[s for s in core + extra if s in have],
+        missing_core=[s for s in core if s not in have],
+        missing_extra=[s for s in extra if s not in have],
+    )
+
+
+def recommend(skills: list[str], top_n: int = 3) -> list[CareerMatch]:
+    matches = [score_career(t, skills) for t in CAREERS]
+    matches.sort(key=lambda m: m.score, reverse=True)
+    return matches[:top_n]
+
+
+def build_roadmap(match: CareerMatch, hours_per_week: int = 8) -> list[dict]:
+    """Order missing skills (core first) into a phased learning plan."""
+    todo = match.missing_core + match.missing_extra
+    roadmap = []
+    weeks_per_skill = 2 if hours_per_week >= 8 else 3
+    week = 1
+    for i, skill in enumerate(todo, start=1):
+        roadmap.append(
+            {
+                "step": i,
+                "skill": skill,
+                "priority": "Core" if skill in match.missing_core else "Bonus",
+                "weeks": f"Week {week}-{week + weeks_per_skill - 1}",
+                "resource": RESOURCES.get(skill, f"Search: '{skill} beginner course'"),
+            }
+        )
+        week += weeks_per_skill
+    return roadmap
